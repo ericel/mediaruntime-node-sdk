@@ -1,9 +1,9 @@
 # File inspection and application policy
 
-File inspection uses the existing jobs API and requires account enablement and a
-configured paid Standard/Premium tariff. It is not publicly enabled by this SDK
-change. Disabled requests fail explicitly; the SDK never substitutes an ordinary
-processing job. Run application acceptance decisions on your backend.
+File inspection uses the existing authenticated jobs API and paid Standard/Premium
+plans. Availability, account eligibility and limits are enforced by the API.
+Disabled requests fail explicitly; the SDK never substitutes an ordinary processing
+job. Run application acceptance decisions on your backend.
 
 ```js
 import { MediaRuntime, evaluateFileReport } from '@mediaruntime/node';
@@ -17,7 +17,7 @@ const job = await client.jobs.create({
   security: { ...options, pricingVersion: quote.pricingVersion,
     maxChargeCents: quote.quotedAmountCents },
 });
-try { await job.wait(); } catch { /* Failed/rejected jobs can still have reports. */ }
+await job.wait(); // Returns terminal job details, including FAILED/REJECTED.
 const result = await client.jobs.getSecurityReport(job.id);
 const decision = evaluateFileReport(result, {
   allowedFormats: ['png', 'jpg'], requireDeepValidation: false,
@@ -87,7 +87,11 @@ Use `evaluateFileReport` on your backend rather than accepting a file merely
 because `checks.malware.result` is `no_threat_detected`; partial coverage is rejected
 by the default malware policy with `malware_evidence_missing`.
 
-Still PNG/JPEG/WebP support structural checks and Premium full decoding. Bounded
+Still PNG/JPEG/WebP support structural checks and Premium full decoding.
+JPEG/MPF inputs are also supported within bounded limits: up to 16 indexed images,
+40 million pixels per image and 256 million pixels in total. All indexed images
+are validated; a re-encoded derivative contains only the primary image. This does
+not imply support for arbitrary animated or multi-image formats. Bounded
 MP4/MOV/WebM/Matroska and MP3/WAV/FLAC/Ogg/AAC support metadata validation and
 Premium full decoding with supported codecs. Animated images, GIF/BMP/TIFF/AVIF,
 documents, executables, SVG/HTML, manifests and other archives have no complete
@@ -97,7 +101,7 @@ Codec, resource and decode limits are explicit incomplete coverage.
 Opt-in sanitization uses Premium with `deepValidation: true` and
 `sanitization: 'png'` or `'jpeg'` in inspection-only mode. It re-encodes supported
 still images into fresh RGB pixels, applies orientation, and removes metadata;
-alpha is not preserved. The derivative is bounded to 4 MiB, independently scanned
+alpha is not preserved. The derivative is bounded to 16 MiB, independently scanned
 and decoded, and carries source/derivative hashes and recipe lineage. Require
 `requireSanitizedDerivative: true` in your policy before calling
 `getSecurityDerivative(job.id)` for its short-lived attachment URL. Unsupported
@@ -133,3 +137,38 @@ filename and decoder error text. A correct CRC does not establish valid pixel
 content. Truncated chunks and decode failures remain separate malformed-data
 findings. CRC traversal is bounded by input size, 4096 chunks and two seconds;
 exceeding a bound reports incomplete coverage with `policy_limit`.
+
+## Downloads and retention
+
+`getSecurityBundle(job.id)` returns a `Uint8Array` ZIP containing the JSON report
+and any successfully reinspected derivative. It never includes the original input.
+Save it explicitly on your backend, for example:
+
+```js
+import { writeFile } from 'node:fs/promises';
+await writeFile('./inspection-results.zip', await client.jobs.getSecurityBundle(job.id));
+```
+
+Reports and re-encoded files are retained for **seven days**. Download anything you
+need to retain before expiration. Abandoned inspection uploads expire after
+**24 hours**; quarantine copies are cleaned after jobs finish with active-job
+protections. Dedicated inspection uploads do not become reusable input-bucket
+files. The derivative URL expires within five minutes; request another URL while
+the artifact is retained. An expired report/artifact returns HTTP 410. The bundle
+may return HTTP 409 while pending and HTTP 503 for temporary capacity limits.
+
+## Optional processing example
+
+```js
+const options = { enabled: true, mode: 'enforce', tier: 'premium',
+  deepValidation: true, maxInputBytes: 20 * 1024 * 1024 };
+const quote = await client.jobs.estimateSecurity(options);
+const job = await client.jobs.create({ source: './upload.png', outputs: ['image.web'],
+  security: { ...options, pricingVersion: quote.pricingVersion,
+    maxChargeCents: quote.quotedAmountCents } });
+```
+
+Sanitization is inspection-only: do not combine it with enforcement outputs.
+The inspection quote caps inspection charges, not the separate processing charge.
+Use `job.refresh()` to inspect the returned job details, including
+`inspectionQuote`, `inspectionBilling` and ordinary processing `billing`.

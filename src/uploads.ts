@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { basename, extname, resolve } from "node:path";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   MediaRuntimeApiError,
   MediaRuntimeConnectionError,
+  MediaRuntimeTimeoutError,
   ValidationError,
 } from "./errors.js";
 import type { Source, UploadFileResult, UploadTarget } from "./types.js";
@@ -55,7 +57,14 @@ function parseUploadTarget(value: unknown): UploadTarget {
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
+  if (data.scan_required !== undefined && typeof data.scan_required !== "boolean") {
+    throw new MediaRuntimeApiError("Invalid upload scanning policy", { status: 502 });
+  }
+  if (data.scan_required && (!Number.isSafeInteger(data.max_bytes) || Number(data.max_bytes) <= 0)) {
+    throw new MediaRuntimeApiError("Invalid scanned upload size limit", { status: 502 });
+  }
   return {
+    ...(data.scan_required ? { scanRequired: true, maxBytes: Number(data.max_bytes) } : {}),
     uploadUrl: String(data.upload_url ?? ""),
     fileUri: String(data.file_uri ?? ""),
     uploadHeaders,
@@ -70,11 +79,67 @@ async function uploadResponseError(response: Response): Promise<MediaRuntimeApiE
   );
 }
 
+const POLICY_TTL_MS = 300_000;
+const SCANNED = /^gs:\/\/[^/]+\/scanned\//;
+const QUARANTINED = /^gs:\/\/[^/]+\/incoming\//;
+// Owned inputs written by older upload flows; they must be copied into quarantine.
+const LEGACY_UPLOAD = /^gs:\/\/[^/]+\/(?:uploads|db-accounts\/[^/]+\/uploads)\//;
+
 export class UploadsClient {
   readonly #transport: Transport;
+  #policy?: { scanRequired: Promise<boolean>; expiresAt: number };
 
   constructor(transport: Transport) {
     this.#transport = transport;
+  }
+
+  /** Whether this account may submit only malware-scanned sources. Cached briefly. */
+  async scanRequired(signal?: AbortSignal): Promise<boolean> {
+    if (!this.#policy || this.#policy.expiresAt <= Date.now()) {
+      const scanRequired = this.#transport
+        .request<Record<string, unknown>>({ method: "GET", path: "/uploads/policy", retry: "safe", signal })
+        .then(
+          (policy) => {
+            if (typeof policy?.scan_required !== "boolean") {
+              throw new MediaRuntimeApiError("Invalid upload scanning policy", { status: 502 });
+            }
+            return policy.scan_required;
+          },
+          (error: unknown) => {
+            // Gateways released before upload scanning have no policy endpoint.
+            if (error instanceof MediaRuntimeApiError && error.status === 404) return false;
+            throw error;
+          },
+        );
+      this.#policy = { scanRequired, expiresAt: Date.now() + POLICY_TTL_MS };
+    }
+    const policy = this.#policy;
+    try {
+      return await policy.scanRequired;
+    } catch (error) {
+      if (this.#policy === policy) this.#policy = undefined;
+      throw error;
+    }
+  }
+
+  /** Copy an HTTP(S) or older owned input into private quarantine and wait until it is clean. */
+  async importSource(source: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
+    const value = await this.#transport.request<Record<string, unknown>>({
+      method: "POST", path: "/uploads/import", body: { source }, retry: "never", signal: options.signal,
+    });
+    if (typeof value?.file_uri !== "string" || !QUARANTINED.test(value.file_uri)) {
+      throw new MediaRuntimeApiError("Source import did not return a private upload", { status: 502 });
+    }
+    return this.waitForScan(value.file_uri, options);
+  }
+
+  /** Return a source the API will accept: scanned when the account requires it. */
+  async admitSource(source: string, signal?: AbortSignal): Promise<string> {
+    if (SCANNED.test(source) || !(await this.scanRequired(signal))) return source;
+    if (QUARANTINED.test(source)) return this.waitForScan(source, { signal });
+    if (/^https?:\/\//i.test(source) || LEGACY_UPLOAD.test(source)) return this.importSource(source, { signal });
+    // Remaining gs:// objects (for example first-party Sandbox examples) are decided by the API.
+    return source;
   }
 
   async createTarget(
@@ -109,16 +174,64 @@ export class UploadsClient {
     const contentType = options.contentType ?? inferContentType(absolutePath);
     // The API supplies the signed destination and any storage-provider-specific headers.
     const target = await this.createTarget(filename, contentType, options.signal, options.securityInspection);
+    if (target.maxBytes !== undefined && info.size > target.maxBytes) {
+      throw new ValidationError("File exceeds the upload size limit", { status: 413, code: "input_size_limit" });
+    }
     await this.putFile(target, absolutePath, info.size, options.signal);
-    // Jobs consume fileUri; uploadUrl remains an expiring transport detail.
-    return { ...target, filename, contentType };
+    const fileUri = target.scanRequired
+      ? await this.waitForScan(target.fileUri, { signal: options.signal }) : target.fileUri;
+    // Never return a pending quarantine URI as a usable source.
+    return { ...target, fileUri, filename, contentType };
+  }
+
+  async waitForScan(source: string, options: { signal?: AbortSignal; timeoutMs?: number; pollIntervalMs?: number } = {}): Promise<string> {
+    const timeoutMs = options.timeoutMs ?? 600_000;
+    const pollIntervalMs = options.pollIntervalMs ?? 5_000;
+    if (!source.startsWith("gs://") || !Number.isFinite(timeoutMs) || timeoutMs <= 0
+        || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 0) {
+      throw new ValidationError("Invalid upload scan wait options", { status: 400 });
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new MediaRuntimeTimeoutError(
+      "Upload scanning timed out; the file remains private", timeoutMs)), timeoutMs);
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+    try {
+      while (true) {
+        signal.throwIfAborted();
+        let result: Record<string, unknown>;
+        try {
+          result = await this.#transport.request<Record<string, unknown>>({
+            method: "GET", path: "/uploads/status", query: { source }, signal, retry: "safe",
+          });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!(error instanceof MediaRuntimeApiError) || (error.status !== 429 && error.status < 500)) throw error;
+          await delay(pollIntervalMs, undefined, { signal });
+          continue;
+        }
+        signal.throwIfAborted();
+        if (result.status === "clean" && typeof result.file_uri === "string" && result.file_uri.startsWith("gs://")) return result.file_uri;
+        if (result.status === "blocked") throw new ValidationError("Upload was not cleared for processing", {
+          status: 422, code: "upload_blocked", details: { reason: result.reason },
+        });
+        if (result.status !== "pending") throw new MediaRuntimeApiError("Invalid upload scan response", { status: 502 });
+        await delay(pollIntervalMs, undefined, { signal });
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async resolveSource(source: Source, signal?: AbortSignal, securityInspection = false): Promise<string> {
     // Hosted sources pass through; local paths upload and become private canonical URIs.
+    // Paid inspection scans its own isolated copy; every other job needs a cleared source.
+    const admit = (value: string) => (securityInspection ? value : this.admitSource(value, signal));
     if (source instanceof URL) {
       if (source.protocol === "http:" || source.protocol === "https:" || source.protocol === "gs:") {
-        return source.toString();
+        return admit(source.toString());
       }
       if (source.protocol === "file:") {
         return (await this.uploadFile(fileURLToPath(source), { signal, securityInspection })).fileUri;
@@ -133,7 +246,7 @@ export class UploadsClient {
     if (!value) {
       throw new ValidationError("source must not be empty", { status: 400, field: "source" });
     }
-    if (/^(https?:\/\/|gs:\/\/)/i.test(value)) return value;
+    if (/^(https?:\/\/|gs:\/\/)/i.test(value)) return admit(value);
     if (/^file:\/\//i.test(value)) {
       return (await this.uploadFile(fileURLToPath(new URL(value)), { signal, securityInspection })).fileUri;
     }

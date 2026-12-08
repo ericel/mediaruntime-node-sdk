@@ -1,5 +1,7 @@
 import {
   MediaRuntime,
+  evaluateFileReport,
+  type SecurityOptions,
   MediaRuntimeApiError,
   MediaRuntimeError,
   StickerRuntime,
@@ -107,4 +109,21 @@ void client.jobs.getClipCandidates("job_plan").then((plan) => {
       startTimeSec: 0, durationSec: 5, transcript: plan.transcript, burnCaptions: true,
     } }],
   });
+});
+
+// Inspection uses the same public job lifecycle and typed evidence downloads.
+const inspection: SecurityOptions = { enabled: true, tier: 'premium', deepValidation: true };
+void client.jobs.estimateSecurity(inspection).then(quote => {
+  const cents: number = quote.quotedAmountCents;
+  return client.jobs.create({ source: './upload.zip', outputs: [],
+    security: { ...inspection, pricingVersion: quote.pricingVersion, maxChargeCents: cents } });
+});
+void client.jobs.getSecurityReport('job_inspection').then(result => {
+  const accepted: boolean = evaluateFileReport(result, { allowedFormats: ['zip'],
+    archiveEntryFormats: ['png', 'jpg'], requireDeepValidation: true }).accepted;
+  return accepted;
+});
+void client.jobs.getSecurityBundle('job_inspection').then(bytes => {
+  const data: Uint8Array = bytes;
+  return data.byteLength;
 });

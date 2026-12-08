@@ -136,7 +136,7 @@ export function parseSecurityReport(value: unknown): SecurityReportResult {
       ...(finding.byte_offset == null ? {} : { byteOffset: number(finding.byte_offset, 536870912) }) }; }),
     findingsTruncated: boolean(r.findings_truncated),
     sanitization: r.sanitization == null ? null : { recipe: 'image_reencode_v1', format: d.format as 'png' | 'jpeg',
-      sourceSha256: digest(d.source_sha256), sha256: digest(d.sha256), sizeBytes: number(d.size_bytes, 4194304),
+      sourceSha256: digest(d.source_sha256), sha256: digest(d.sha256), sizeBytes: number(d.size_bytes, 16 * 1024 * 1024) || invalid(),
       metadataRemoved: true, reinspectionCompleted: true },
   };
   return { jobId, status: 'available', report };
@@ -159,6 +159,10 @@ export function serializeSecurity(options: SecurityOptions): Obj {
       (options.maxChargeCents !== undefined && (!Number.isSafeInteger(options.maxChargeCents) || options.maxChargeCents < 1 || options.maxChargeCents > 10000000)) ||
       (options.pricingVersion !== undefined && !/^[A-Za-z0-9_.-]{1,64}$/.test(options.pricingVersion))) {
     throw new ValidationError('Invalid inspection hints or quote binding', { status: 400, field: 'security' });
+  }
+  if (options.enabled && ((options.tier === 'standard' && (options.deepValidation || options.sanitization)) ||
+      (options.sanitization && (options.deepValidation !== true || options.mode === 'enforce')))) {
+    throw new ValidationError('Invalid inspection tier or sanitization combination', { status: 400, field: 'security' });
   }
   return Object.fromEntries(Object.entries({ enabled: options.enabled, profile: options.profile, mode: options.mode,
     tier: options.tier, max_input_bytes: options.maxInputBytes, deep_validation: options.deepValidation,
@@ -195,7 +199,7 @@ export function evaluateFileReport(input: unknown, policy: FileReportPolicy): Fi
   if (policy.requireMalwareScan !== false && (!complete(checks.malware, 'no_threat_detected') || object(checks.malware).coverage !== 'antivirus' ||
       !/^[a-f0-9]{64}$/.test(String(scanner.databaseSha256)) || !Number.isSafeInteger(scanner.databaseVersion) || Number(scanner.databaseVersion) < 1)) reject('malware_evidence_missing');
   if (policy.requireValidStructure !== false && !complete(checks.structure, 'valid')) reject('structure_not_valid');
-  if (policy.requireDeepValidation && (!complete(checks.deep_validation, 'valid') || object(checks.deep_validation).coverage !== 'full_decode')) reject('deep_validation_missing');
+  if (policy.requireDeepValidation && (!complete(checks.deep_validation, 'valid') || object(checks.deep_validation).coverage !== (file.detectedFormat === 'zip' ? 'zip_entries' : 'full_decode'))) reject('deep_validation_missing');
   if (policy.maxScanAgeSeconds !== undefined && (!Number.isSafeInteger(policy.maxScanAgeSeconds) || policy.maxScanAgeSeconds < 1 ||
       typeof r.completedAt !== 'number' || !Number.isSafeInteger(r.completedAt) || r.completedAt < 1 ||
       r.completedAt > Date.now() / 1000 || Date.now() / 1000 - r.completedAt > policy.maxScanAgeSeconds)) reject('scan_age_exceeded');
@@ -208,8 +212,8 @@ export function evaluateFileReport(input: unknown, policy: FileReportPolicy): Fi
     for (const raw of Array.isArray(archive.entries) ? archive.entries : []) {
       const entry = object(raw), ec = object(entry.checks);
       if (!entryFormats.includes(normalized(entry.detectedFormat)) || normalized(entry.detectedFormat) === null) reject('archive_entry_format_not_allowed');
-      if (entry.encrypted !== false || !complete(ec.identification, 'identified') || !complete(ec.structure, 'valid') || !complete(ec.malware, 'no_threat_detected') ||
-          (policy.requireDeepValidation && !complete(ec.deep_validation, 'valid'))) reject('archive_entry_evidence_missing');
+      if (entry.encrypted !== false || !complete(ec.identification, 'identified') || !complete(ec.structure, 'valid') || !complete(ec.malware, 'no_threat_detected') || object(ec.malware).coverage !== 'antivirus' ||
+          (policy.requireDeepValidation && (!complete(ec.deep_validation, 'valid') || object(ec.deep_validation).coverage !== (entry.detectedFormat === 'zip' ? 'zip_entries' : 'full_decode')))) reject('archive_entry_evidence_missing');
     }
   }
   if (r.findingsTruncated !== false || !Array.isArray(r.findings)) reject('findings_incomplete');

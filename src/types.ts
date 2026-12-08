@@ -520,6 +520,8 @@ export interface RetryWebhookResult {
 }
 
 export interface UploadTarget {
+  scanRequired?: boolean;
+  maxBytes?: number;
   uploadUrl: string;
   fileUri: string;
   uploadHeaders: Record<string, string>;

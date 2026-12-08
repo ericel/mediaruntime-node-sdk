@@ -4641,7 +4641,7 @@
             "type": "string"
           },
           "size_bytes": {
-            "maximum": 4194304.0,
+            "maximum": 16777216.0,
             "minimum": 1.0,
             "title": "Size Bytes",
             "type": "integer"
@@ -5938,6 +5938,140 @@
         "title": "TranscodeOutput",
         "type": "object"
       },
+      "UploadImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "UploadImportRequest",
+        "type": "object"
+      },
+      "UploadImportResponse": {
+        "properties": {
+          "file_uri": {
+            "description": "Private quarantine URI. Poll /v1/uploads/status until it is clean.",
+            "title": "File Uri",
+            "type": "string"
+          },
+          "scan_required": {
+            "const": true,
+            "title": "Scan Required",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "pending",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_uri",
+          "status",
+          "scan_required"
+        ],
+        "title": "UploadImportResponse",
+        "type": "object"
+      },
+      "UploadPolicyResponse": {
+        "properties": {
+          "input_prefix": {
+            "title": "Input Prefix",
+            "type": "string"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "scan_required": {
+            "title": "Scan Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scan_required",
+          "input_prefix"
+        ],
+        "title": "UploadPolicyResponse",
+        "type": "object"
+      },
+      "UploadScanStatusResponse": {
+        "properties": {
+          "file_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only when clean: the immutable scanned snapshot to submit.",
+            "title": "File Uri"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "blocked",
+              "clean"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "UploadScanStatusResponse",
+        "type": "object"
+      },
       "UploadUrlRequest": {
         "properties": {
           "content_type": {
@@ -5966,6 +6100,33 @@
           "file_uri": {
             "title": "File Uri",
             "type": "string"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "scan_required": {
+            "default": false,
+            "title": "Scan Required",
+            "type": "boolean"
+          },
+          "scan_status_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Status Path"
           },
           "upload_headers": {
             "additionalProperties": {
@@ -7587,7 +7748,8 @@
     },
     "/v1/jobs/{job_id}/security-bundle": {
       "get": {
-        "operationId": "get_security_bundle_v1_jobs__job_id__security_bundle_get",
+        "description": "Downloads a ZIP containing the owned job's retained inspection report and any verified re-encoded image. Original media is never included.",
+        "operationId": "getSecurityBundle",
         "parameters": [
           {
             "in": "path",
@@ -7602,11 +7764,46 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response",
+            "description": "ZIP containing the inspection report and any verified re-encoded image.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "The job or its security report was not found.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "The inspection report or verified derivative is not available.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "410": {
+            "description": "The security report's retention period has elapsed.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7627,6 +7824,14 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "503": {
+            "description": "Inspection download capacity is busy; retry after the indicated delay.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "security": [
@@ -7634,9 +7839,9 @@
             "ProductionApiKey": []
           }
         ],
-        "summary": "Get Security Bundle",
+        "summary": "Download inspection results",
         "tags": [
-          "App Routes"
+          "Media Analysis"
         ]
       }
     },
@@ -9659,6 +9864,154 @@
           }
         ],
         "summary": "Create an input upload target",
+        "tags": [
+          "Uploads"
+        ]
+      }
+    },
+    "/v1/uploads/import": {
+      "post": {
+        "description": "Copies a public HTTP source or an owned legacy input into bounded private storage. Poll upload status before submitting a job; only the scanned snapshot may be processed.",
+        "operationId": "importUploadSource",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProductionApiKey": []
+          }
+        ],
+        "summary": "Import a source into private quarantine",
+        "tags": [
+          "Uploads"
+        ]
+      }
+    },
+    "/v1/uploads/policy": {
+      "get": {
+        "description": "Returns whether this account requires malware scanning and its maximum upload size. Read this before choosing a browser upload flow.",
+        "operationId": "getUploadPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPolicyResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProductionApiKey": []
+          }
+        ],
+        "summary": "Get the account upload policy",
+        "tags": [
+          "Uploads"
+        ]
+      }
+    },
+    "/v1/uploads/status": {
+      "get": {
+        "description": "Returns pending, blocked, or clean for an account-owned upload. Only a clean result includes the immutable approved file URI. No unscanned file is returned.",
+        "operationId": "getUploadScanStatus",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadScanStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProductionApiKey": []
+          }
+        ],
+        "summary": "Get upload malware scan status",
         "tags": [
           "Uploads"
         ]

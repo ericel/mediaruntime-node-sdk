@@ -30,6 +30,7 @@ export interface TransportRequest {
   path: string;
   query?: Record<string, string | number | undefined>;
   body?: unknown;
+  responseType?: "json" | "bytes";
   headers?: Record<string, string>;
   authenticated?: boolean;
   retry?: RetryMode;
@@ -281,7 +282,7 @@ export class Transport {
     }
 
     const headers = new Headers(request.headers);
-    headers.set("Accept", "application/json");
+    headers.set("Accept", request.responseType === "bytes" ? "application/zip" : "application/json");
     headers.set("User-Agent", "mediaruntime-node/0.1.0");
     if (authenticated && this.#apiKey) headers.set("X-API-Key", this.#apiKey);
     if (authenticated && this.#bearerToken) {
@@ -319,6 +320,11 @@ export class Transport {
 
         if (response.ok) {
           if (response.status === 204) return undefined as T;
+          if (request.responseType === "bytes") {
+            const bytes = new Uint8Array(await receive(response.arrayBuffer()));
+            request.checkActive?.();
+            return bytes as T;
+          }
           const text = await receive(response.text());
           request.checkActive?.();
           return (text ? JSON.parse(text) : undefined) as T;

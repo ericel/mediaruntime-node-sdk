@@ -11,7 +11,7 @@ import {
   MediaRuntimeApiError,
   MediaRuntimeTimeoutError,
   ValidationError,
-} from "../dist/index.js";
+} from "./helpers/unscanned-account.mjs";
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {

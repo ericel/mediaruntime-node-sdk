@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0 — 2026-12-08
+
+See [release notes](docs/releases/1.6.0.md).
+
+- Support mandatory upload malware scanning. When `/v1/uploads/policy` reports
+  `scan_required`, `jobs.create` submits only cleared sources: local files upload to
+  private quarantine and wait for the scan, HTTP(S) and older owned `gs://` inputs are
+  imported with `uploads.importSource`, quarantine URIs are awaited, and audiogram
+  artwork/captions receive the same treatment. Blocked files raise `upload_blocked`;
+  no pending or blocked file is ever submitted. New: `uploads.scanRequired`,
+  `uploads.admitSource`, `uploads.importSource`, `uploads.waitForScan`.
+- Add authenticated inspection evidence ZIP downloads as bytes.
+- Accept independently reinspected derivatives up to the API's 16 MiB limit.
+- Evaluate complete ZIP deep-validation aggregation correctly and reject partial
+  per-entry malware/decode evidence.
+- Document JPEG/MPF primary-image re-encoding, separate processing billing and
+  seven-day report/derivative retention; refresh the gateway contract snapshot.
+
 ## 1.5.1 — 2026-11-09
 
 - Enforce the total job-wait deadline across requests, response-body consumption,

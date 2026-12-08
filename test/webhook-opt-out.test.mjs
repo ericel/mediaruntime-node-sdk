@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MediaRuntime } from "../dist/index.js";
+import { MediaRuntime } from "./helpers/unscanned-account.mjs";
 
 for (const value of [undefined, true, false]) {
   test(`webhook delivery policy round-trips: ${value}`, async () => {

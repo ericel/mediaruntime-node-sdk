@@ -9,7 +9,7 @@ import {
   MediaRuntime,
   NotFoundError,
   ValidationError,
-} from "../dist/index.js";
+} from "./helpers/unscanned-account.mjs";
 
 const contract = JSON.parse(
   await readFile(new URL("../contracts/v1/conformance.json", import.meta.url), "utf8"),

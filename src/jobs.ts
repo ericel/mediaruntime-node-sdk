@@ -185,7 +185,7 @@ export class JobsClient {
     const idempotencyKey = params.idempotencyKey?.trim() ?? randomUUID();
     let resolved: { source?: string; inputs?: ResolvedBatchInput[] };
     if ("source" in params && params.source !== undefined) {
-      // Local files upload transparently; HTTP(S), signed, and gs:// sources pass through.
+      // Local files upload transparently; remote sources are imported and scanned when required.
       resolved = { source: await this.#uploads.resolveSource(params.source, params.signal, params.security?.enabled) };
     } else {
       const inputs: ResolvedBatchInput[] = [];
@@ -197,6 +197,22 @@ export class JobsClient {
         });
       }
       resolved = { inputs };
+    }
+
+    // Audiogram artwork and captions are processed too, so they need the same clearance.
+    if (params.outputs?.some((output) => typeof output === "object" && output?.audiogram) && !params.security?.enabled) {
+      const outputs: NonNullable<typeof params.outputs> = [];
+      for (const output of params.outputs) {
+        if (typeof output !== "object" || !output.audiogram) { outputs.push(output); continue; }
+        const { artworkSource, captionsSource } = output.audiogram;
+        outputs.push({ ...output, audiogram: {
+          ...output.audiogram,
+          artworkSource: await this.#uploads.resolveSource(artworkSource, params.signal),
+          ...(captionsSource !== undefined
+            ? { captionsSource: await this.#uploads.resolveSource(captionsSource, params.signal) } : {}),
+        } });
+      }
+      params = { ...params, outputs };
     }
 
     const value = await this.#transport.request<unknown>({
@@ -276,6 +292,12 @@ export class JobsClient {
   async getSecurityReport(jobId: string, options: { signal?: AbortSignal } = {}): Promise<SecurityReportResult> {
     return parseSecurityReport(await this.#transport.request<unknown>({ method: 'GET', path: `/jobs/${jobPathId(jobId)}/security-report`,
       signal: options.signal, retry: 'safe' }));
+  }
+
+  /** Download evidence only; the authenticated ZIP never contains the original input. */
+  async getSecurityBundle(jobId: string, options: { signal?: AbortSignal } = {}): Promise<Uint8Array> {
+    return this.#transport.request<Uint8Array>({ method: 'GET', path: `/jobs/${jobPathId(jobId)}/security-bundle`,
+      headers: { Accept: 'application/zip' }, responseType: 'bytes', signal: options.signal, retry: 'safe' });
   }
 
   async cancelSecurityInspection(jobId: string, options: { signal?: AbortSignal } = {}): Promise<void> {

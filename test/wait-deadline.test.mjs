@@ -8,7 +8,7 @@ import {
   MediaRuntimeApiError,
   MediaRuntimeConnectionError,
   MediaRuntimeTimeoutError,
-} from "../dist/index.js";
+} from "./helpers/unscanned-account.mjs";
 
 function deferred() {
   let resolve, reject;

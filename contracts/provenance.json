@@ -6,7 +6,7 @@
   },
   "artifacts": {
     "v1/openapi.json": {
-      "sha256": "0e590fada5123f3700d04760e787e5b1823fdffcf767e209690dd8c8397854a1"
+      "sha256": "9d17b3b258061c8188d38a6698c1dd32f4e02251ced589d90800085d090bebeb"
     },
     "v1/conformance.json": {
       "sha256": "6cb563b96784f7f082a0c5c5b9e0038ff221a00afe5e5e5daf5237d6535f1336"

@@ -6,6 +6,11 @@ Official Node.js SDK for the MediaRuntime asynchronous media API.
 
 Version `1.5.0` adds per-job webhook opt-out for [local development](docs/LOCAL_DEVELOPMENT.md) with hosted, billable processing. Existing webhook delivery remains the default.
 
+Version `1.6.0` submits only malware-scanned sources for accounts that require upload
+scanning: local files, HTTP(S) URLs, older uploads and audiogram assets are cleared
+before a job is created. It also adds inspection evidence ZIP downloads. See the
+[release notes](docs/releases/1.6.0.md).
+
 Version `1.5.1` fixes whole-operation job-wait deadlines and adds account-gated file
 inspection APIs and application policy checks. See the [release notes](docs/releases/1.5.1.md)
 and [inspection guide](docs/SECURITY_INSPECTION.md).
@@ -598,7 +603,20 @@ Maintainer synchronization instructions live in
 See [Manual SDK and CLI releases](docs/RELEASING.md) for versioning, validation,
 Git identity, tag-triggered publication, registry verification, and release recovery.
 
+## Upload malware scanning
+
+Accounts that require scanning process only files that passed the MediaRuntime
+malware scanner. `jobs.create` handles this for you: local files are uploaded to
+private quarantine, HTTP(S) URLs and older `gs://` uploads are imported, and the
+SDK waits until each source is cleared before submitting. A file that is not cleared
+raises a `ValidationError` with code `upload_blocked`; it is never processed.
+
+```ts
+const source = await media.uploads.admitSource("https://cdn.example.com/input.mp4");
+// source is an immutable scanned copy, e.g. gs://…/scanned/acc_…/…
+```
+
 See [Local development with real processing](docs/LOCAL_DEVELOPMENT.md) for local-file uploads, polling, and per-job webhook opt-out.
 
 See [File inspection and application policy](docs/SECURITY_INSPECTION.md) for the
-gated inspection API, paid quotes, ZIP policies, deep validation and sanitized derivatives.
+inspection API, paid quotes, ZIP policies, deep validation and sanitized derivatives.
